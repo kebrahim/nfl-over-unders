@@ -205,7 +205,7 @@ export default async function MyPicksPage() {
                       {pick.ties ? `-${pick.ties}` : ""}
                     </td>
                     <td className="px-4 py-2">
-                      {pick.resolved ? (
+                      {pick.games_played >= REGULAR_SEASON_GAMES_PER_TEAM ? (
                         <span className="text-ink-muted">Final</span>
                       ) : trend ? (
                         <span

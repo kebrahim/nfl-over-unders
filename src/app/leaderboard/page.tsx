@@ -271,7 +271,7 @@ export default async function LeaderboardPage() {
                           {pick.ties ? `-${pick.ties}` : ""}
                         </td>
                         <td className="px-4 py-1.5">
-                          {pick.resolved ? (
+                          {pick.games_played >= REGULAR_SEASON_GAMES_PER_TEAM ? (
                             <span className="text-ink-muted">Final</span>
                           ) : trend ? (
                             <span
