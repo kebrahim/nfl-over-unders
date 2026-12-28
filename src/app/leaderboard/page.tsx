@@ -34,6 +34,7 @@ type PickScore = {
   games_played: number;
   win_total_line: number | null;
   resolved: boolean;
+  correct: boolean | null;
   points: number;
 };
 type Team = { id: number; name: string; code: string };
@@ -81,7 +82,7 @@ export default async function LeaderboardPage() {
       supabase
         .from("draft_pick_scores")
         .select(
-          "pick_id, user_id, team_id, side, wins, losses, ties, games_played, win_total_line, resolved, points",
+          "pick_id, user_id, team_id, side, wins, losses, ties, games_played, win_total_line, resolved, correct, points",
         )
         .order("pick_number"),
       supabase.from("teams").select("id, name, code"),
@@ -305,17 +306,15 @@ export default async function LeaderboardPage() {
                           )}
                         </td>
                         <td className="px-4 py-1.5 font-semibold text-accent">
-                          {pick.resolved ? (
-                            pick.games_played < REGULAR_SEASON_GAMES_PER_TEAM ? (
-                              <span title="Bonus margin is live and can still move before the season ends">
-                                {pick.points} so far
-                              </span>
-                            ) : (
-                              pick.points
-                            )
-                          ) : (
-                            "pending"
-                          )}
+                          {!pick.resolved
+                            ? "pending"
+                            : pick.correct && pick.games_played < REGULAR_SEASON_GAMES_PER_TEAM
+                              ? (
+                                  <span title="Bonus margin is live and can still move before the season ends">
+                                    {pick.points} so far
+                                  </span>
+                                )
+                              : pick.points}
                         </td>
                       </tr>
                     );

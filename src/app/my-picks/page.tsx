@@ -41,6 +41,7 @@ export default async function MyPicksPage() {
     games_played: number;
     win_total_line: number | null;
     resolved: boolean;
+    correct: boolean | null;
     points: number;
   };
   type Team = { id: number; name: string; code: string; conference: string; division: string };
@@ -239,17 +240,15 @@ export default async function MyPicksPage() {
                       )}
                     </td>
                     <td className="px-4 py-2 font-semibold text-accent">
-                      {pick.resolved ? (
-                        pick.games_played < REGULAR_SEASON_GAMES_PER_TEAM ? (
-                          <span title="Bonus margin is live and can still move before the season ends">
-                            {pick.points} so far
-                          </span>
-                        ) : (
-                          pick.points
-                        )
-                      ) : (
-                        "pending"
-                      )}
+                      {!pick.resolved
+                        ? "pending"
+                        : pick.correct && pick.games_played < REGULAR_SEASON_GAMES_PER_TEAM
+                          ? (
+                              <span title="Bonus margin is live and can still move before the season ends">
+                                {pick.points} so far
+                              </span>
+                            )
+                          : pick.points}
                     </td>
                   </tr>
                 );
