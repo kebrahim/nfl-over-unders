@@ -3,7 +3,7 @@ import { getCurrentProfile } from "@/lib/supabase/current-user";
 import type { Division, Side } from "@/lib/supabase/types";
 import { divisionPicksLocked, DIVISION_PICKS_LOCK_AT, teamsPlayingCurrentWeek } from "@/lib/domain/season";
 import { DIVISIONS } from "@/lib/domain/divisions";
-import { neededRemainingRecord, projectedWins } from "@/lib/domain/scoring";
+import { neededRemainingRecord, projectedWins, REGULAR_SEASON_GAMES_PER_TEAM } from "@/lib/domain/scoring";
 import {
   DEMO_DIVISION_PREDICTIONS,
   DEMO_PLAYERS,
@@ -239,7 +239,17 @@ export default async function MyPicksPage() {
                       )}
                     </td>
                     <td className="px-4 py-2 font-semibold text-accent">
-                      {pick.resolved ? pick.points : "pending"}
+                      {pick.resolved ? (
+                        pick.games_played < REGULAR_SEASON_GAMES_PER_TEAM ? (
+                          <span title="Bonus margin is live and can still move before the season ends">
+                            {pick.points} so far
+                          </span>
+                        ) : (
+                          pick.points
+                        )
+                      ) : (
+                        "pending"
+                      )}
                     </td>
                   </tr>
                 );

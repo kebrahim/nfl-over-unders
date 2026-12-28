@@ -7,6 +7,7 @@ import {
   neededRemainingRecord,
   projectedLeaguePoints,
   projectedWins,
+  REGULAR_SEASON_GAMES_PER_TEAM,
   TOTAL_REGULAR_SEASON_GAMES,
 } from "@/lib/domain/scoring";
 import { getLastSyncedAt } from "@/lib/domain/sync-status";
@@ -304,7 +305,17 @@ export default async function LeaderboardPage() {
                           )}
                         </td>
                         <td className="px-4 py-1.5 font-semibold text-accent">
-                          {pick.resolved ? pick.points : "pending"}
+                          {pick.resolved ? (
+                            pick.games_played < REGULAR_SEASON_GAMES_PER_TEAM ? (
+                              <span title="Bonus margin is live and can still move before the season ends">
+                                {pick.points} so far
+                              </span>
+                            ) : (
+                              pick.points
+                            )
+                          ) : (
+                            "pending"
+                          )}
                         </td>
                       </tr>
                     );

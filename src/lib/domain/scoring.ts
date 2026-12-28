@@ -21,11 +21,14 @@ export interface PickScore {
  * A pick resolves as soon as its outcome is mathematically locked in, not
  * just once the season is fully played out: "clinched" (per
  * neededRemainingRecord) means it's already guaranteed correct no matter
- * how the remaining games go, and "eliminated" means the reverse. Once
- * clinched early, only the guaranteed base point is awarded — the bonus
- * margin can still move before the season actually ends (up for an over
- * pick, down for an under), so it's held back until gamesPlayed hits 17.
- * That keeps a pick's displayed points monotonically non-decreasing.
+ * how the remaining games go, and "eliminated" means the reverse.
+ *
+ * Once correct, the margin bonus is computed from the current win total
+ * even if the season isn't over yet — it's a live "so far" figure, not a
+ * final one. For a clinched over it can only grow from here (wins never
+ * decrease), but for a clinched under it can still shrink if the team
+ * wins more games while staying under the line, so this number is
+ * allowed to move in either direction until gamesPlayed hits 17.
  */
 export function scorePick(
   wins: number,
@@ -51,9 +54,6 @@ export function scorePick(
   }
   if (!correct) {
     return { resolved: true, correct: false, marginWins: 0, bonusPoints: 0, points: 0 };
-  }
-  if (!fullySeasonOver) {
-    return { resolved: true, correct: true, marginWins: 0, bonusPoints: 0, points: 1 };
   }
 
   const marginWins = Math.floor(Math.abs(wins - winTotalLine));
