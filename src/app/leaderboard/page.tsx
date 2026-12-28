@@ -204,6 +204,58 @@ export default async function LeaderboardPage() {
         </p>
       )}
 
+      {picksAreVisible && (
+        <div className="mt-12">
+          <h2 className="font-heading text-lg font-semibold tracking-wide uppercase">
+            Division Race
+          </h2>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {DIVISIONS.map((division) => {
+              const winnerId = divisionWinners.get(division);
+              const winnerTeam = winnerId != null ? teamById.get(winnerId) : undefined;
+              return (
+                <div key={division} className="rounded-lg border border-border bg-surface p-3">
+                  <div className="flex items-center justify-between text-sm font-medium">
+                    <span>{division}</span>
+                    {winnerTeam ? (
+                      <span className="flex items-center gap-1.5 text-ink-muted">
+                        <TeamLogo code={winnerTeam.code} name={winnerTeam.name} size={14} />
+                        {winnerTeam.name}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-ink-muted">Not yet decided</span>
+                    )}
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                    {rows.map((row) => {
+                      const teamId = divisionPicksByUser.get(row.user_id)?.get(division);
+                      if (teamId == null) return null;
+                      const status =
+                        winnerId == null ? null : teamId === winnerId ? "correct" : "eliminated";
+                      return (
+                        <span
+                          key={row.user_id}
+                          className={
+                            status === "correct"
+                              ? "text-good"
+                              : status === "eliminated"
+                                ? "text-bad line-through"
+                                : "text-ink-muted"
+                          }
+                        >
+                          {status === "correct" ? "✓ " : status === "eliminated" ? "✗ " : ""}
+                          {row.display_name}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="mt-12 space-y-6">
         <h2 className="font-heading text-lg font-semibold tracking-wide uppercase">
           Everyone&apos;s Picks
