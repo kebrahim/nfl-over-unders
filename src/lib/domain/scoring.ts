@@ -17,6 +17,15 @@ export interface PickScore {
 /**
  * Scores a single draft pick. Mirrors the draft_pick_scores SQL view —
  * keep the two in sync if this formula changes.
+ *
+ * A pick resolves as soon as its outcome is mathematically locked in, not
+ * just once the season is fully played out: "clinched" (per
+ * neededRemainingRecord) means it's already guaranteed correct no matter
+ * how the remaining games go, and "eliminated" means the reverse. Once
+ * clinched early, only the guaranteed base point is awarded — the bonus
+ * margin can still move before the season actually ends (up for an over
+ * pick, down for an under), so it's held back until gamesPlayed hits 17.
+ * That keeps a pick's displayed points monotonically non-decreasing.
  */
 export function scorePick(
   wins: number,
@@ -24,14 +33,27 @@ export function scorePick(
   winTotalLine: number,
   side: Side,
 ): PickScore {
-  const resolved = gamesPlayed >= REGULAR_SEASON_GAMES_PER_TEAM;
-  if (!resolved) {
+  const fullySeasonOver = gamesPlayed >= REGULAR_SEASON_GAMES_PER_TEAM;
+
+  const correct = fullySeasonOver
+    ? side === "over"
+      ? wins > winTotalLine
+      : wins < winTotalLine
+    : (() => {
+        const needed = neededRemainingRecord(wins, gamesPlayed, winTotalLine, side);
+        if (needed.status === "clinched") return true;
+        if (needed.status === "eliminated") return false;
+        return null;
+      })();
+
+  if (correct === null) {
     return { resolved: false, correct: null, marginWins: 0, bonusPoints: 0, points: 0 };
   }
-
-  const correct = side === "over" ? wins > winTotalLine : wins < winTotalLine;
   if (!correct) {
     return { resolved: true, correct: false, marginWins: 0, bonusPoints: 0, points: 0 };
+  }
+  if (!fullySeasonOver) {
+    return { resolved: true, correct: true, marginWins: 0, bonusPoints: 0, points: 1 };
   }
 
   const marginWins = Math.floor(Math.abs(wins - winTotalLine));
