@@ -6,6 +6,7 @@ import { DIVISIONS } from "@/lib/domain/divisions";
 import { neededRemainingRecord, projectedWins, REGULAR_SEASON_GAMES_PER_TEAM } from "@/lib/domain/scoring";
 import {
   DEMO_DIVISION_PREDICTIONS,
+  DEMO_DIVISION_WINNER_IDS,
   DEMO_PLAYERS,
   DEMO_TEAMS,
   DEMO_TIEBREAKER_PREDICTIONS,
@@ -52,6 +53,7 @@ export default async function MyPicksPage() {
   let tiebreakerGuess: number | null;
   let players: { id: string; display_name: string }[];
   let allDivisionPicks: { user_id: string; division: Division; predicted_team_id: number }[];
+  let divisionWinners: Map<Division, number>;
   let teamsOnByeThisWeek: Set<number> | null;
 
   if (isDemo) {
@@ -66,6 +68,7 @@ export default async function MyPicksPage() {
     tiebreakerGuess = DEMO_TIEBREAKER_PREDICTIONS[DEMO_VIEWER_ID] ?? null;
     players = DEMO_PLAYERS;
     allDivisionPicks = DEMO_DIVISION_PREDICTIONS;
+    divisionWinners = new Map(Object.entries(DEMO_DIVISION_WINNER_IDS) as [Division, number][]);
     teamsOnByeThisWeek = null;
   } else {
     const supabase = await createClient();
@@ -76,6 +79,7 @@ export default async function MyPicksPage() {
       { data: tiebreaker },
       { data: fetchedPlayers },
       { data: fetchedGames },
+      { data: fetchedDivisionWinners },
     ] = await Promise.all([
       supabase
         .from("draft_pick_scores")
@@ -94,6 +98,7 @@ export default async function MyPicksPage() {
         .maybeSingle(),
       supabase.from("profiles").select("id, display_name").eq("is_demo", false).order("display_name"),
       supabase.from("games").select("week, status, home_team_id, away_team_id"),
+      supabase.from("division_winners").select("division, team_id"),
     ]);
     pickScores = fetchedPickScores ?? [];
     teams = fetchedTeams ?? [];
@@ -103,6 +108,9 @@ export default async function MyPicksPage() {
     );
     tiebreakerGuess = tiebreaker?.points_guess ?? null;
     players = fetchedPlayers ?? [];
+    divisionWinners = new Map(
+      (fetchedDivisionWinners ?? []).map((w) => [w.division as Division, w.team_id as number]),
+    );
     const playingThisWeek = teamsPlayingCurrentWeek(fetchedGames ?? []);
     teamsOnByeThisWeek = playingThisWeek
       ? new Set(teams.map((t) => t.id).filter((id) => !playingThisWeek.has(id)))
@@ -333,12 +341,32 @@ export default async function MyPicksPage() {
                           (p) => p.user_id === player.id && p.division === division,
                         );
                         const team = pick ? teamById.get(pick.predicted_team_id) : null;
+                        const winnerId = divisionWinners.get(division);
+                        const status =
+                          winnerId == null || pick == null
+                            ? null
+                            : pick.predicted_team_id === winnerId
+                              ? "correct"
+                              : "eliminated";
                         return (
                           <td key={player.id} className="px-3 py-1.5">
                             {team ? (
                               <div className="flex items-center gap-1.5">
                                 <TeamLogo code={team.code} name={team.name} size={16} />
                                 {team.name}
+                                {status === "correct" && (
+                                  <span className="text-good" title="Division winner clinched">
+                                    ✓
+                                  </span>
+                                )}
+                                {status === "eliminated" && (
+                                  <span
+                                    className="text-bad"
+                                    title="Division already went to another team"
+                                  >
+                                    ✗
+                                  </span>
+                                )}
                               </div>
                             ) : (
                               <span className="text-ink-muted">—</span>
