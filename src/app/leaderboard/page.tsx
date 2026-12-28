@@ -13,6 +13,7 @@ import {
 import { getLastSyncedAt } from "@/lib/domain/sync-status";
 import {
   DEMO_DIVISION_PREDICTIONS,
+  DEMO_DIVISION_WINNER_IDS,
   DEMO_LEAGUE_TOTAL_POINTS,
   DEMO_TEAMS,
   DEMO_TIEBREAKER_PREDICTIONS,
@@ -50,6 +51,7 @@ export default async function LeaderboardPage() {
   let pickScores: PickScore[];
   let teams: Team[];
   let divisionPredictions: DivisionPrediction[];
+  let divisionWinners: Map<Division, number>;
   let teamsOnByeThisWeek: Set<number> | null;
 
   const picksAreVisible = profile?.is_demo || divisionPicksLocked() || !!profile?.is_commissioner;
@@ -61,6 +63,7 @@ export default async function LeaderboardPage() {
     pickScores = demoDraftPickScores();
     teams = DEMO_TEAMS;
     divisionPredictions = DEMO_DIVISION_PREDICTIONS;
+    divisionWinners = new Map(Object.entries(DEMO_DIVISION_WINNER_IDS) as [Division, number][]);
     teamsOnByeThisWeek = null;
   } else {
     const supabase = await createClient();
@@ -72,6 +75,7 @@ export default async function LeaderboardPage() {
       { data: fetchedTeams },
       { data: fetchedDivisionPredictions },
       { data: fetchedGames },
+      { data: fetchedDivisionWinners },
     ] = await Promise.all([
       supabase
         .from("overall_leaderboard")
@@ -90,6 +94,7 @@ export default async function LeaderboardPage() {
       // everyone's once picks lock, or always if you're commissioner.
       supabase.from("division_predictions").select("user_id, division, predicted_team_id"),
       supabase.from("games").select("week, status, home_team_id, away_team_id"),
+      supabase.from("division_winners").select("division, team_id"),
     ]);
     rows = leaderboard ?? [];
     guessByUser = new Map((tiebreakers ?? []).map((t) => [t.user_id, t.points_guess]));
@@ -97,6 +102,9 @@ export default async function LeaderboardPage() {
     pickScores = fetchedPickScores ?? [];
     teams = fetchedTeams ?? [];
     divisionPredictions = (fetchedDivisionPredictions ?? []) as DivisionPrediction[];
+    divisionWinners = new Map(
+      (fetchedDivisionWinners ?? []).map((w) => [w.division as Division, w.team_id as number]),
+    );
     const playingThisWeek = teamsPlayingCurrentWeek(fetchedGames ?? []);
     teamsOnByeThisWeek = playingThisWeek
       ? new Set(teams.map((t) => t.id).filter((id) => !playingThisWeek.has(id)))
@@ -337,6 +345,13 @@ export default async function LeaderboardPage() {
                     {DIVISIONS.map((division) => {
                       const teamId = divisionPicks?.get(division);
                       const team = teamId != null ? teamById.get(teamId) : undefined;
+                      const winnerId = divisionWinners.get(division);
+                      const status =
+                        winnerId == null || teamId == null
+                          ? null
+                          : teamId === winnerId
+                            ? "correct"
+                            : "eliminated";
                       return (
                         <span key={division} className="flex items-center gap-1.5">
                           <span className="text-ink-muted">{division}:</span>
@@ -344,6 +359,16 @@ export default async function LeaderboardPage() {
                             <span className="flex items-center gap-1">
                               <TeamLogo code={team.code} name={team.name} size={14} />
                               {team.name}
+                              {status === "correct" && (
+                                <span className="text-good" title="Division winner clinched">
+                                  ✓
+                                </span>
+                              )}
+                              {status === "eliminated" && (
+                                <span className="text-bad" title="Division already went to another team">
+                                  ✗
+                                </span>
+                              )}
                             </span>
                           ) : (
                             <span className="text-ink-muted">—</span>

@@ -259,6 +259,13 @@ export const DEMO_DIVISION_PREDICTIONS = DEMO_DIVISION_PREDICTION_INPUTS.map((p)
   predicted_team_id: teamByCode.get(p.teamCode)!.id,
 }));
 
+export const DEMO_DIVISION_WINNER_IDS: Record<Division, number> = Object.fromEntries(
+  Object.entries(DEMO_DIVISION_WINNERS).map(([division, code]) => [
+    division,
+    teamByCode.get(code)!.id,
+  ]),
+) as Record<Division, number>;
+
 function demoDivisionPointsByUser() {
   const points = new Map<string, number>();
   for (const pred of DEMO_DIVISION_PREDICTIONS) {
