@@ -22,11 +22,11 @@ export interface PickScore {
  * neededRemainingRecord) means it's already guaranteed correct no matter
  * how the remaining games go, and "eliminated" means the reverse.
  *
- * Once correct, the bonus is the win margin itself — every additional
- * win beyond the line is a bonus point, capped at MAX_BONUS_POINTS. Since
- * a line is always a half-integer (X.5), the margin always comes out to
- * a clean half-point (e.g. 13 wins vs. a 10.5 line is a 2.5-win margin,
- * worth 2.5 bonus points), so there's no separate per-win rate to apply.
+ * Once correct, the bonus is one whole point per win beyond what was
+ * required — e.g. an over on a 10.5 line needs 11 wins just to hit, and
+ * each win past that (12, 13, ...) is worth another bonus point, capped
+ * at MAX_BONUS_POINTS. (Lines are always a half-integer, so flooring the
+ * raw margin down to a whole win is exactly "wins past the threshold.")
  *
  * This is computed from the current win total even if the season isn't
  * over yet — it's a live "so far" figure, not a final one. For a clinched
@@ -61,7 +61,7 @@ export function scorePick(
     return { resolved: true, correct: false, marginWins: 0, bonusPoints: 0, points: 0 };
   }
 
-  const marginWins = Math.abs(wins - winTotalLine);
+  const marginWins = Math.floor(Math.abs(wins - winTotalLine));
   const bonusPoints = Math.min(marginWins, MAX_BONUS_POINTS);
   return { resolved: true, correct: true, marginWins, bonusPoints, points: 1 + bonusPoints };
 }
