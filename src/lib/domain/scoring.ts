@@ -2,7 +2,6 @@ import type { Side } from "@/lib/supabase/types";
 
 export const REGULAR_SEASON_GAMES_PER_TEAM = 17;
 export const TOTAL_REGULAR_SEASON_GAMES = 272;
-export const BONUS_PER_WIN_MARGIN = 0.5;
 export const MAX_BONUS_POINTS = 3;
 export const POINTS_PER_DIVISION_PICK = 1;
 
@@ -23,12 +22,18 @@ export interface PickScore {
  * neededRemainingRecord) means it's already guaranteed correct no matter
  * how the remaining games go, and "eliminated" means the reverse.
  *
- * Once correct, the margin bonus is computed from the current win total
- * even if the season isn't over yet — it's a live "so far" figure, not a
- * final one. For a clinched over it can only grow from here (wins never
- * decrease), but for a clinched under it can still shrink if the team
- * wins more games while staying under the line, so this number is
- * allowed to move in either direction until gamesPlayed hits 17.
+ * Once correct, the bonus is the win margin itself — every additional
+ * win beyond the line is a bonus point, capped at MAX_BONUS_POINTS. Since
+ * a line is always a half-integer (X.5), the margin always comes out to
+ * a clean half-point (e.g. 13 wins vs. a 10.5 line is a 2.5-win margin,
+ * worth 2.5 bonus points), so there's no separate per-win rate to apply.
+ *
+ * This is computed from the current win total even if the season isn't
+ * over yet — it's a live "so far" figure, not a final one. For a clinched
+ * over it can only grow from here (wins never decrease), but for a
+ * clinched under it can still shrink if the team wins more games while
+ * staying under the line, so this number is allowed to move in either
+ * direction until gamesPlayed hits 17.
  */
 export function scorePick(
   wins: number,
@@ -56,8 +61,8 @@ export function scorePick(
     return { resolved: true, correct: false, marginWins: 0, bonusPoints: 0, points: 0 };
   }
 
-  const marginWins = Math.floor(Math.abs(wins - winTotalLine));
-  const bonusPoints = Math.min(marginWins * BONUS_PER_WIN_MARGIN, MAX_BONUS_POINTS);
+  const marginWins = Math.abs(wins - winTotalLine);
+  const bonusPoints = Math.min(marginWins, MAX_BONUS_POINTS);
   return { resolved: true, correct: true, marginWins, bonusPoints, points: 1 + bonusPoints };
 }
 
