@@ -1,16 +1,41 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import { REGULAR_SEASON_GAMES_PER_TEAM, neededRemainingRecord } from "@/lib/domain/scoring";
+import type { Side } from "@/lib/supabase/types";
 
-interface PickResult {
-  player: string;
-  team: string;
-  side: string;
-  line: number | null;
-  weekResult: string | null;
-  record: string;
+type PickStanding =
+  | { status: "clinched" | "eliminated" | "final" }
+  | { status: "live"; winsNeeded: number; remainingGames: number };
+
+/**
+ * How settled a pick already is, independent of whether the team's season
+ * has literally finished — "live" means this week's result can still
+ * swing it, which is the whole point of surfacing it in a recap/preview.
+ */
+function pickStanding(wins: number, gamesPlayed: number, line: number | null, side: Side): PickStanding {
+  if (gamesPlayed >= REGULAR_SEASON_GAMES_PER_TEAM) return { status: "final" };
+  if (line == null) return { status: "live", winsNeeded: 0, remainingGames: 0 };
+  const needed = neededRemainingRecord(wins, gamesPlayed, line, side);
+  if (needed.status === "clinched") return { status: "clinched" };
+  if (needed.status === "eliminated") return { status: "eliminated" };
+  return { status: "live", winsNeeded: needed.wins, remainingGames: needed.wins + needed.losses };
 }
 
-async function gatherWeekData(week: number): Promise<PickResult[]> {
+interface PlayerWeekPick {
+  team: string;
+  side: Side;
+  line: number | null;
+  record: string;
+  standing: PickStanding;
+  thisWeeksResult: string | null;
+}
+
+interface PlayerWeekSummary {
+  player: string;
+  picks: PlayerWeekPick[];
+}
+
+async function gatherWeekData(week: number): Promise<PlayerWeekSummary[]> {
   const db = createServiceRoleClient();
 
   const [{ data: picks }, { data: profiles }, { data: teams }, { data: records }, { data: weekGames }] =
@@ -18,12 +43,11 @@ async function gatherWeekData(week: number): Promise<PickResult[]> {
       db.from("draft_picks").select("user_id, team_id, side").order("pick_number"),
       db.from("profiles").select("id, display_name"),
       db.from("teams").select("id, name, win_total_line"),
-      db.from("team_records").select("team_id, wins, losses"),
+      db.from("team_records").select("team_id, wins, losses, ties, games_played"),
       db
         .from("games")
-        .select("home_team_id, away_team_id, home_score, away_score")
-        .eq("week", week)
-        .eq("status", "final"),
+        .select("home_team_id, away_team_id, home_score, away_score, status")
+        .eq("week", week),
     ]);
   if (!picks) return [];
 
@@ -31,39 +55,45 @@ async function gatherWeekData(week: number): Promise<PickResult[]> {
   const teamById = new Map((teams ?? []).map((t) => [t.id, t]));
   const recordByTeam = new Map((records ?? []).map((r) => [r.team_id, r]));
 
-  const gameByTeam = new Map<number, string>();
+  const resultByTeam = new Map<number, string>();
   for (const g of weekGames ?? []) {
-    if (g.home_score == null || g.away_score == null) continue;
+    if (g.status !== "final" || g.home_score == null || g.away_score == null) continue;
     const homeTeam = teamById.get(g.home_team_id);
     const awayTeam = teamById.get(g.away_team_id);
     const homeWon = g.home_score > g.away_score;
-    gameByTeam.set(
+    resultByTeam.set(
       g.home_team_id,
       `${homeWon ? "W" : "L"} ${g.home_score}-${g.away_score} vs ${awayTeam?.name ?? "opponent"}`,
     );
-    gameByTeam.set(
+    resultByTeam.set(
       g.away_team_id,
       `${!homeWon ? "W" : "L"} ${g.away_score}-${g.home_score} @ ${homeTeam?.name ?? "opponent"}`,
     );
   }
 
-  return picks
-    .map((p): PickResult | null => {
-      const team = teamById.get(p.team_id);
-      const profile = profileById.get(p.user_id);
-      const weekResult = gameByTeam.get(p.team_id);
-      if (!team || !profile || !weekResult) return null; // bye week or no game found
-      const record = recordByTeam.get(p.team_id);
-      return {
-        player: profile.display_name,
-        team: team.name,
-        side: p.side,
-        line: team.win_total_line,
-        weekResult,
-        record: record ? `${record.wins}-${record.losses}` : "?",
-      };
-    })
-    .filter((p): p is PickResult => p !== null);
+  const picksByPlayer = new Map<string, PlayerWeekPick[]>();
+  for (const p of picks) {
+    const team = teamById.get(p.team_id);
+    const profile = profileById.get(p.user_id);
+    const record = recordByTeam.get(p.team_id);
+    if (!team || !profile || !record) continue;
+    const side = p.side as Side;
+    const list = picksByPlayer.get(profile.display_name) ?? [];
+    list.push({
+      team: team.name,
+      side,
+      line: team.win_total_line,
+      record: `${record.wins}-${record.losses}${record.ties ? `-${record.ties}` : ""}`,
+      standing: pickStanding(record.wins, record.games_played, team.win_total_line, side),
+      thisWeeksResult: resultByTeam.get(p.team_id) ?? null,
+    });
+    picksByPlayer.set(profile.display_name, list);
+  }
+
+  return Array.from(picksByPlayer.entries()).map(([player, playerPicks]) => ({
+    player,
+    picks: playerPicks,
+  }));
 }
 
 export type RecapTone = "nice" | "playful" | "snarky" | "brutal" | "random";
@@ -107,13 +137,15 @@ const RECAP_TONE_INSTRUCTIONS: Record<ConcreteRecapTone, string> = {
 };
 
 function buildRecapSystemPrompt(tone: ConcreteRecapTone): string {
-  return `You write a short group-text recap for 5 close friends in a season-long NFL prediction pool. Each of them drafted specific NFL teams paired with an over/under on that team's season win total. You'll be given a JSON list of drafted (team, side) picks that played games this week, with the result and each team's current record.
+  return `You write a short group-text recap for 5 close friends in a season-long NFL prediction pool. Each of them drafted specific NFL teams paired with an over/under on that team's season win total — a pick resolves from that one team's total wins vs. its own line, and is locked in ("clinched" if guaranteed correct, "eliminated" if guaranteed wrong) as soon as that's mathematically certain, not just once the season's literally over.
 
-Each pick resolves at season's end from that one team's total wins vs. its own line — this week's result is one game of many nudging that trend, not a final verdict. When two drafted teams play each other, work out whether the two pickers actually want the same thing or not, don't assume: if one has "over" on their team and the other has "under" on theirs, whoever wins helps BOTH of them (winner's win helps the over-bettor, and the loser losing helps the under-bettor) — they're on the same side this week, not opponents, even though it's two different season-long bets. Only same-side pairs (both "over" on their own team, or both "under" on their own team) are actually opposed for that game, since just one team can win it. And two people who drafted the exact same team on opposite sides are always opposed — only one of them can end up right.
+You'll be given a JSON list of players, each with their drafted picks. Each pick has: team, side, line, current record, a "standing" (status "live" means still undecided — with winsNeeded/remainingGames showing exactly how close it is to being decided; "clinched"/"eliminated" means already locked in; "final" means the season's fully played out), and thisWeeksResult (that team's result this week, or null if it was on bye).
+
+Write ONE line per player — not grouped by matchup — naming the single game from this week that mattered most to THAT PLAYER's own leaderboard standing. A "live" pick is the most newsworthy, especially one with a small winsNeeded relative to remainingGames (i.e. right on the edge); a pick that just flipped to clinched or eliminated this week is also worth calling out, since this week's game is literally what decided it. If a player's only picks this week were already clinched/eliminated before this week, or on bye, don't invent drama — say plainly that nothing was really on the line for them.
 
 ${RECAP_TONE_INSTRUCTIONS[tone]}
 
-Format: one bullet point per matchup worth calling out (2-4 bullets), each starting with "• " on its own line — real line breaks between bullets, not run together in one paragraph. Skip unremarkable picks if space is tight; spend the bullets on whoever's result mattered most. Keep each bullet to one short sentence. Don't include a title or header line — that's added separately. No hashtags, no markdown besides the bullet character, no emoji beyond an occasional 🏈.`;
+Format: one bullet point per player (every player gets one, skip only if a player genuinely has nothing playable this week), each starting with "• " on its own line — real line breaks between bullets, not run together in one paragraph. Lead each bullet with the player's name. Keep each bullet to one short sentence. Don't include a title or header line — that's added separately. No hashtags, no markdown besides the bullet character, no emoji beyond an occasional 🏈.`;
 }
 
 export async function getRecapTone(): Promise<RecapTone> {
@@ -155,8 +187,8 @@ export async function generateWeeklyRecapMessage(week: number): Promise<string |
   if (!process.env.ANTHROPIC_API_KEY) return null;
 
   try {
-    const results = await gatherWeekData(week);
-    if (results.length === 0) return null;
+    const summaries = await gatherWeekData(week);
+    if (summaries.length === 0) return null;
 
     const configuredTone = await getRecapTone();
     const tone = resolveTone(configuredTone);
@@ -167,7 +199,7 @@ export async function generateWeeklyRecapMessage(week: number): Promise<string |
       output_config: { effort: "low" },
       system: buildRecapSystemPrompt(tone),
       messages: [
-        { role: "user", content: `Week ${week} drafted-team results:\n${JSON.stringify(results, null, 2)}` },
+        { role: "user", content: `Week ${week} players and picks:\n${JSON.stringify(summaries, null, 2)}` },
       ],
     });
 
@@ -188,13 +220,18 @@ export async function generateWeeklyRecapMessage(week: number): Promise<string |
   }
 }
 
-interface UpcomingPick {
-  player: string;
+interface PlayerUpcomingPick {
   team: string;
-  side: string;
+  side: Side;
   line: number | null;
-  opponent: string;
   record: string;
+  standing: PickStanding;
+  thisWeeksMatchup: string | null;
+}
+
+interface PlayerUpcomingSummary {
+  player: string;
+  picks: PlayerUpcomingPick[];
 }
 
 /**
@@ -228,7 +265,7 @@ export async function getUpcomingWeekFirstKickoff(): Promise<{ week: number; fir
   return { week, firstKickoff: new Date(Math.min(...kickoffs)) };
 }
 
-async function gatherUpcomingWeekData(week: number): Promise<UpcomingPick[]> {
+async function gatherUpcomingWeekData(week: number): Promise<PlayerUpcomingSummary[]> {
   const db = createServiceRoleClient();
 
   const [{ data: picks }, { data: profiles }, { data: teams }, { data: records }, { data: weekGames }] =
@@ -236,7 +273,7 @@ async function gatherUpcomingWeekData(week: number): Promise<UpcomingPick[]> {
       db.from("draft_picks").select("user_id, team_id, side").order("pick_number"),
       db.from("profiles").select("id, display_name"),
       db.from("teams").select("id, name, win_total_line"),
-      db.from("team_records").select("team_id, wins, losses"),
+      db.from("team_records").select("team_id, wins, losses, ties, games_played"),
       db
         .from("games")
         .select("home_team_id, away_team_id")
@@ -257,23 +294,29 @@ async function gatherUpcomingWeekData(week: number): Promise<UpcomingPick[]> {
     opponentByTeam.set(g.away_team_id, `@ ${homeTeam?.name ?? "opponent"}`);
   }
 
-  return picks
-    .map((p): UpcomingPick | null => {
-      const team = teamById.get(p.team_id);
-      const profile = profileById.get(p.user_id);
-      const opponent = opponentByTeam.get(p.team_id);
-      if (!team || !profile || !opponent) return null; // bye week or no game found
-      const record = recordByTeam.get(p.team_id);
-      return {
-        player: profile.display_name,
-        team: team.name,
-        side: p.side,
-        line: team.win_total_line,
-        opponent,
-        record: record ? `${record.wins}-${record.losses}` : "0-0",
-      };
-    })
-    .filter((p): p is UpcomingPick => p !== null);
+  const picksByPlayer = new Map<string, PlayerUpcomingPick[]>();
+  for (const p of picks) {
+    const team = teamById.get(p.team_id);
+    const profile = profileById.get(p.user_id);
+    const record = recordByTeam.get(p.team_id);
+    if (!team || !profile || !record) continue;
+    const side = p.side as Side;
+    const list = picksByPlayer.get(profile.display_name) ?? [];
+    list.push({
+      team: team.name,
+      side,
+      line: team.win_total_line,
+      record: `${record.wins}-${record.losses}${record.ties ? `-${record.ties}` : ""}`,
+      standing: pickStanding(record.wins, record.games_played, team.win_total_line, side),
+      thisWeeksMatchup: opponentByTeam.get(p.team_id) ?? null,
+    });
+    picksByPlayer.set(profile.display_name, list);
+  }
+
+  return Array.from(picksByPlayer.entries()).map(([player, playerPicks]) => ({
+    player,
+    picks: playerPicks,
+  }));
 }
 
 const PREVIEW_TONE_INSTRUCTIONS: Record<ConcreteRecapTone, string> = {
@@ -284,13 +327,15 @@ const PREVIEW_TONE_INSTRUCTIONS: Record<ConcreteRecapTone, string> = {
 };
 
 function buildPreviewSystemPrompt(tone: ConcreteRecapTone): string {
-  return `You write a short group-text preview for 5 close friends in a season-long NFL prediction pool, previewing the upcoming week's games before they're played. Each of them drafted specific NFL teams paired with an over/under on that team's season win total. You'll be given a JSON list of drafted teams' matchups this week, with each team's current record and win-total line.
+  return `You write a short group-text preview for 5 close friends in a season-long NFL prediction pool, previewing the upcoming week's games before they're played. Each of them drafted specific NFL teams paired with an over/under on that team's season win total — a pick resolves from that one team's total wins vs. its own line, and is locked in ("clinched" if guaranteed correct, "eliminated" if guaranteed wrong) as soon as that's mathematically certain, not just once the season's literally over.
 
-Each pick resolves at season's end from that one team's total wins vs. its own line — this week's game is one of many nudging that trend, not a final verdict. When two drafted teams play each other, work out whether the two pickers actually want the same thing or not, don't assume: if one has "over" on their team and the other has "under" on theirs, whoever wins helps BOTH of them (winner's win helps the over-bettor, and the loser losing helps the under-bettor) — they're on the same side this week, not opponents, even though it's two different season-long bets. Only same-side pairs (both "over" on their own team, or both "under" on their own team) are actually opposed for that game, since just one team can win it. And two people who drafted the exact same team on opposite sides are always opposed — only one of them can end up right.
+You'll be given a JSON list of players, each with their drafted picks. Each pick has: team, side, line, current record, a "standing" (status "live" means still undecided — with winsNeeded/remainingGames showing exactly how close it is to being decided; "clinched"/"eliminated" means already locked in; "final" means the season's fully played out), and thisWeeksMatchup (that team's upcoming opponent this week, or null if it's on bye).
+
+Write ONE line per player — not grouped by matchup — naming the single upcoming game that matters most to THAT PLAYER's own leaderboard standing this week. A "live" pick is the one worth hyping, especially one with a small winsNeeded relative to remainingGames (i.e. right on the edge) — that's the game where this week's result could actually swing their fate. If a player's only picks are already clinched/eliminated, or on bye, don't invent stakes that don't exist — say plainly that nothing's really on the line for them this week.
 
 ${PREVIEW_TONE_INSTRUCTIONS[tone]}
 
-Format: one bullet point per matchup worth calling out (2-4 bullets), each starting with "• " on its own line — real line breaks between bullets, not run together in one paragraph. Skip unremarkable matchups if space is tight. Keep each bullet to one short sentence. Don't include a title or header line — that's added separately. No hashtags, no markdown besides the bullet character, no emoji beyond an occasional 🏈.`;
+Format: one bullet point per player (every player gets one, skip only if a player genuinely has nothing playable this week), each starting with "• " on its own line — real line breaks between bullets, not run together in one paragraph. Lead each bullet with the player's name. Keep each bullet to one short sentence. Don't include a title or header line — that's added separately. No hashtags, no markdown besides the bullet character, no emoji beyond an occasional 🏈.`;
 }
 
 /**
@@ -307,8 +352,8 @@ export async function generateUpcomingPreviewMessage(): Promise<string | null> {
     const week = await findUpcomingWeek(db);
     if (week == null) return null;
 
-    const picks = await gatherUpcomingWeekData(week);
-    if (picks.length === 0) return null;
+    const summaries = await gatherUpcomingWeekData(week);
+    if (summaries.length === 0) return null;
 
     const configuredTone = await getRecapTone();
     const tone = resolveTone(configuredTone);
@@ -319,7 +364,7 @@ export async function generateUpcomingPreviewMessage(): Promise<string | null> {
       output_config: { effort: "low" },
       system: buildPreviewSystemPrompt(tone),
       messages: [
-        { role: "user", content: `Week ${week} upcoming drafted-team matchups:\n${JSON.stringify(picks, null, 2)}` },
+        { role: "user", content: `Week ${week} players and upcoming picks:\n${JSON.stringify(summaries, null, 2)}` },
       ],
     });
 
