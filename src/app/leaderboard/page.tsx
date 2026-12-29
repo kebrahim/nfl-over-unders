@@ -156,9 +156,7 @@ export default async function LeaderboardPage() {
               <th className="px-4 py-2 font-medium text-ink-muted">Draft</th>
               <th className="px-4 py-2 font-medium text-ink-muted">Divisions</th>
               <th className="px-4 py-2 font-medium text-ink-muted">Total</th>
-              {leadersTied && (
-                <th className="px-4 py-2 font-medium text-ink-muted">Tiebreaker guess</th>
-              )}
+              <th className="px-4 py-2 font-medium text-ink-muted">Tiebreaker guess</th>
             </tr>
           </thead>
           <tbody>
@@ -168,16 +166,20 @@ export default async function LeaderboardPage() {
                 <td className="px-4 py-2">{row.draft_points}</td>
                 <td className="px-4 py-2">{row.division_points}</td>
                 <td className="px-4 py-2 font-semibold text-accent">{row.total_points}</td>
-                {leadersTied && (
-                  <td className="px-4 py-2 text-ink-muted">
-                    {guessByUser.get(row.user_id) ?? "—"}
-                  </td>
-                )}
+                <td
+                  className={
+                    leadersTied && row.total_points === topScore
+                      ? "px-4 py-2 font-semibold text-accent"
+                      : "px-4 py-2 text-ink-muted"
+                  }
+                >
+                  {guessByUser.get(row.user_id) ?? "—"}
+                </td>
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-4 py-6 text-center text-ink-muted">
+                <td colSpan={5} className="px-4 py-6 text-center text-ink-muted">
                   No players yet.
                 </td>
               </tr>
